@@ -7,6 +7,10 @@ App web instalable (PWA) para llevar el plan de gimnasio desde el celu. Funciona
 - `manifest.webmanifest` e `icons/`: lo que hace falta para instalarla.
 - `fotos/`: fotos de los ejercicios, de free-exercise-db (dominio público).
 
+## Aviso del descanso
+
+Al terminar cada descanso la app suena y vibra. Si quedó de fondo o el celu está bloqueado, el service worker (`sw.js`) muestra una notificación: la app le pasa la hora de fin y él la espera (hasta 5 minutos por aviso). Se configura en la pestaña Plan.
+
 ## Datos
 
 Los datos nunca salen del celu salvo que los exportes (pestaña Progreso):

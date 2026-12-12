@@ -230,3 +230,7 @@ details.cue p{font-size:.9rem;margin-top:6px}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 14px;font-size:.95rem}
 .kv b{font-family:var(--f-display);font-size:1.15rem}
 @media (prefers-reduced-motion: reduce){*{transition:none!important}}
+/* Ajustes del aviso de descanso */
+.avrow{display:flex;justify-content:space-between;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:6px 0;border-top:1px solid var(--line)}
+.avrow > span{font-weight:600}
+.avrow p{flex-basis:100%}

@@ -431,6 +431,7 @@ function viewSession(){
     <div class="dayhead"><span class="dayletter">${d.id}</span><h2>${esc(d.name)}</h2></div>
     <p class="small muted">Empezaste a las ${startT} · ${done} de ${total} series</p>
     <div class="progress"><i style="width:${total ? Math.round(done/total*100) : 0}%"></i></div>
+    ${notifAsk()}
   </section>
   ${(() => {
     const slots = cur.exercises.map(x => x.slot), lb = labels(slots); let h = '';
@@ -818,29 +819,105 @@ function viewPlan(){
     <p class="small"><b>Licuado de ejemplo (~600 kcal, ~25 g de proteína):</b> 400 ml de leche, 1 banana, 40 g de avena y una cucharada de pasta de maní.</p>
     <p class="small muted">Creatina monohidrato 3–5 g por día es opcional, segura y efectiva. No hace falta cargarla.</p>
   </section>
+  ${viewAvisos()}
   <p class="small muted" style="text-align:center">Fotos de los ejercicios: free-exercise-db, de dominio público.</p>`;
 }
 
 /* ============ DESCANSO ============ */
-const rest = {end:0, iv:null, label:''};
+const rest = {end:0, iv:null, label:'', body:''};
 let wakeLock = null;
-function startRest(sec, label){
-  rest.end = Date.now() + sec*1000; rest.label = label;
+const avisos = () => Object.assign({sonido: true, vibrar: true, notif: true}, store.meta.avisos);
+const notifOK = () => 'Notification' in window && 'serviceWorker' in navigator;
+const notifOn = () => notifOK() && Notification.permission === 'granted' && avisos().notif;
+
+/* Le pasa al service worker la hora en que termina el descanso, para que te avise
+   aunque la app quede de fondo o el celu se bloquee. end 0 = cancelar. */
+function restToSW(){
+  if (!('serviceWorker' in navigator)) return;
+  const msg = notifOn() && rest.end ? {type: 'descanso', end: rest.end, title: 'Terminó el descanso', body: rest.body} : {type: 'descanso', end: 0};
+  navigator.serviceWorker.ready.then(r => r.active && r.active.postMessage(msg)).catch(() => {});
+}
+function closeRestNotif(){
+  if (!('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.ready.then(r => r.getNotifications({tag: 'descanso'})).then(ns => ns.forEach(n => n.close())).catch(() => {});
+}
+
+/* Pitido: el navegador solo deja sonar si antes tocaste la pantalla, así que se prepara al marcar la serie */
+let actx = null, actxT;
+function audioUnlock(){
+  try {
+    if (!actx) { actx = new (window.AudioContext || window.webkitAudioContext)(); actx.suspend(); }
+  } catch { actx = null; }
+}
+function beep(){
+  audioUnlock(); if (!actx) return;
+  actx.resume();
+  const t0 = actx.currentTime + 0.06;
+  [[0, 1175, .16], [.25, 1175, .16], [.5, 1568, .55]].forEach(([d, f, len]) => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t0 + d);
+    g.gain.exponentialRampToValueAtTime(0.8, t0 + d + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + len);
+    o.connect(g); g.connect(actx.destination);
+    o.start(t0 + d); o.stop(t0 + d + len + 0.05);
+  });
+  clearTimeout(actxT); actxT = setTimeout(() => { try { actx.suspend(); } catch {} }, 1800);   // no dejar el audio abierto gastando batería
+}
+function restAlarm(){
+  const a = avisos();
+  if (a.vibrar) { try { navigator.vibrate && navigator.vibrate([400, 150, 400, 150, 400]); } catch {} }
+  if (a.sonido && (document.visibilityState === 'visible' || !notifOn())) beep();
+}
+
+function startRest(sec, label, body){
+  rest.end = Date.now() + sec*1000; rest.label = label; rest.body = body || '';
   $('#restbar').hidden = false; $('#restbar').classList.remove('over');
   clearInterval(rest.iv); rest.iv = setInterval(tickRest, 250); tickRest();
+  audioUnlock(); restToSW();
 }
 function tickRest(){
   const left = (rest.end - Date.now())/1000;
   $('#rest-t').textContent = mmss(left);
   if (left <= 0) {
-    if (!$('#restbar').classList.contains('over')) { $('#restbar').classList.add('over'); try { navigator.vibrate && navigator.vibrate([200,100,200]); } catch {} }
+    if (!$('#restbar').classList.contains('over')) {
+      $('#restbar').classList.add('over');
+      if (left > -3) restAlarm();   // si volvés a la app mucho después, ya te avisó la notificación
+    }
     $('#rest-l').textContent = 'A la siguiente serie' + (rest.label ? ': ' + rest.label : '');
-    if (left < -60) stopRest();
+    if (left < -60) stopRest(true);
   } else $('#rest-l').textContent = 'Descanso' + (rest.label ? ' · sigue ' + rest.label : '');
 }
-function stopRest(){ clearInterval(rest.iv); $('#restbar').hidden = true; }
-$('#rest-plus').onclick = () => { rest.end = Math.max(rest.end, Date.now()) + 30000; $('#restbar').classList.remove('over'); tickRest(); };
-$('#rest-skip').onclick = stopRest;
+/* keepNotif: al esconder la barra sola después de un minuto, la notificación queda */
+function stopRest(keepNotif){
+  const was = rest.end; clearInterval(rest.iv); rest.end = 0; $('#restbar').hidden = true;
+  if (was && keepNotif !== true) restToSW();
+}
+$('#rest-plus').onclick = () => { rest.end = Math.max(rest.end, Date.now()) + 30000; $('#restbar').classList.remove('over'); tickRest(); restToSW(); };
+$('#rest-skip').onclick = () => stopRest();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') closeRestNotif(); });
+
+function notifAsk(){
+  if (!notifOK() || Notification.permission !== 'default' || !avisos().notif) return '';
+  return `<button class="btn" data-act="notif-on">🔔 Avisarme cuando termine el descanso</button>`;
+}
+function viewAvisos(){
+  const a = avisos();
+  const yn = k => `<div class="chips"><button class="chip" data-act="av" data-k="${k}" data-v="1" aria-pressed="${a[k]}">Sí</button><button class="chip" data-act="av" data-k="${k}" data-v="0" aria-pressed="${!a[k]}">No</button></div>`;
+  let notif;
+  if (!notifOK()) notif = `<p class="small muted">${isIOS() && !standalone() ? 'En iPhone las notificaciones andan solo con la app instalada en la pantalla de inicio.' : 'Este navegador no permite notificaciones.'}</p>`;
+  else if (Notification.permission === 'default') notif = `<button class="btn" data-act="notif-on">Activar</button>`;
+  else if (Notification.permission === 'denied') notif = `<p class="small muted">Están bloqueadas. Para activarlas, mantené apretado el ícono de la app, tocá <b>Información de la app</b> y después <b>Notificaciones</b>.</p>`;
+  else notif = yn('notif');
+  return `<section class="card stack" id="avisos">
+    <span class="eyebrow">Aviso al terminar el descanso</span>
+    <p class="small">Con la app en pantalla suena y vibra. Si la dejás de fondo o bloqueás el celu, te llega una notificación.</p>
+    <div class="avrow"><span>Notificación</span>${notif}</div>
+    <div class="avrow"><span>Sonido</span>${yn('sonido')}</div>
+    <div class="avrow"><span>Vibración</span>${yn('vibrar')}</div>
+    <button class="btn" data-act="av-test">Probar: avisar en 10 segundos</button>
+  </section>`;
+}
 async function keepAwake(){ try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', () => { if (cur && document.visibilityState === 'visible') keepAwake(); });
 
@@ -883,8 +960,11 @@ document.addEventListener('click', ev => {
       if (ss && ss.role === 'A') { stopRest(); toast(`Sin descanso: pasá a ${lb[ss.p]} · ${cur.exercises[ss.p].name}`); }
       else {
         const back = ss && ss.role === 'B' && cur.exercises[ss.p].sets.some(x => !x.done);
-        const label = back ? lb[ss.p] + ' · ' + cur.exercises[ss.p].name : nextEx ? lb[i+1] + ' · ' + nextEx.name : 'serie ' + (j+2);
-        if (slot.rest > 0) startRest(slot.rest, label);
+        const lastOfEx = j === e.sets.length - 1;
+        const label = back ? lb[ss.p] + ' · ' + cur.exercises[ss.p].name : nextEx ? lb[i+1] + ' · ' + nextEx.name : lastOfEx ? 'lo que te quedó' : 'serie ' + (j+2);
+        const body = back ? `Volvé a ${lb[ss.p]} · ${cur.exercises[ss.p].name}` : nextEx ? `Seguí con ${lb[i+1]} · ${nextEx.name}` : lastOfEx ? 'Seguí con lo que te quedó pendiente' : `Serie ${j+2} de ${e.sets.length} · ${e.name}`;
+        if (cur.exercises.every(x => x.sets.every(z => z.done))) stopRest();   // terminaste todo: no hace falta descanso
+        else if (slot.rest > 0) startRest(slot.rest, label, body);
       }
     }
     saveCurNow(); render();
@@ -906,6 +986,19 @@ document.addEventListener('click', ev => {
     const kg = num($('#w-kg').value), date = $('#w-date').value || today(), err = $('#w-err');
     if (!kg || kg < 30 || kg > 200) { err.textContent = 'Escribí tu peso en kilos, por ejemplo 60,4.'; err.hidden = false; return; }
     write('weights', date, {date, kg, t: Date.now()}); toast('Peso guardado'); render();
+  }
+  else if (act === 'notif-on') {
+    Notification.requestPermission().then(p => {
+      store.meta.avisos = {...avisos(), notif: true}; persist();
+      toast(p === 'granted' ? 'Listo: te aviso cuando termine el descanso' : 'No se activaron las notificaciones');
+      if (p === 'granted') restToSW();
+      render();
+    });
+  }
+  else if (act === 'av') { store.meta.avisos = {...avisos(), [t.dataset.k]: t.dataset.v === '1'}; persist(); if (t.dataset.k === 'notif') restToSW(); render(); }
+  else if (act === 'av-test') {
+    startRest(10, '', 'Así te va a llegar el aviso cuando termine cada descanso.');
+    toast(notifOn() ? 'Bloqueá el celu o pasá a otra app: en 10 s te avisa' : 'En 10 s suena y vibra');
   }
   else if (act === 'claude') {
     if (cur) saveCurNow();
