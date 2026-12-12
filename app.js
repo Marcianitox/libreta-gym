@@ -272,9 +272,39 @@ function historyOf(id){
   for (const s of doneSessions()) for (const e of (s.exercises||[])) {
     if (e.id !== id) continue;
     const sets = (e.sets||[]).filter(x => x.done && x.r > 0);
-    if (sets.length) out.push({date:s.date, sets});
+    if (sets.length) out.push({date:s.date, sets, note:(e.note || '').trim()});
   }
   return out;
+}
+/* Lo último que hiciste en ese lugar del plan: el mismo ejercicio o, si no hay, la alternativa que usaste */
+function lastDone(id, slot){
+  const own = historyOf(id).at(-1);
+  if (own) return {last: own, ex: EX[id], other: false};
+  for (const s of doneSessions().reverse()) for (const e of (s.exercises || [])) {
+    if (e.slot !== (slot || id) || e.id === id) continue;
+    const sets = (e.sets || []).filter(x => x.done && x.r > 0);
+    if (sets.length && EX[e.id]) return {last: {date: s.date, sets, note: (e.note || '').trim()}, ex: EX[e.id], other: true};
+  }
+  return null;
+}
+const rirTxt = v => v == null ? '' : 'quedaban ' + (v >= 3 ? '3+' : v);
+function lastBox(id, slot){
+  const L = lastDone(id, slot); if (!L) return '';
+  const {last, ex, other} = L, sameW = last.sets.every(x => x.w === last.sets[0].w);
+  return `<div class="lastbox">
+    <div class="lastbox-h"><span>La última vez${other ? ' hiciste' : ''}</span><span>${esc(fmtDate(last.date))}</span></div>
+    ${other ? `<p class="lastbox-alt">${esc(ex.name)}</p>` : ''}
+    ${sameW ? `<span class="lastw">${esc(wTxt(ex, last.sets[0].w ?? 0))}</span>` : ''}
+    <div class="lastsets">${last.sets.map(x => `<span class="ls"><b>${sameW ? x.r + ' reps' : fmtN(x.w) + ' × ' + x.r}</b>${x.rir != null ? `<small>${rirTxt(x.rir)}</small>` : ''}</span>`).join('')}</div>
+    ${sameW ? '' : `<p class="lastbox-n">Peso en ${esc(ex.unit)} × reps</p>`}
+    ${last.note ? `<p class="lastbox-n">Nota: ${esc(last.note)}</p>` : ''}
+  </div>`;
+}
+function lastLine(id){
+  const L = lastDone(id, id); if (!L) return '';
+  const {last, ex, other} = L, sameW = last.sets.every(x => x.w === last.sets[0].w);
+  const txt = sameW ? wTxt(ex, last.sets[0].w ?? 0) + ' × ' + last.sets.map(x => x.r).join(' · ') : last.sets.map(x => fmtN(x.w) + '×' + x.r).join(' · ');
+  return `<span class="prev-last">Última vez${other ? ' (' + esc(ex.name) + ')' : ''}: ${esc(txt)}</span>`;
 }
 function lastBodyweight(){
   const w = Object.values(store.weights).sort((a,b) => a.date.localeCompare(b.date)).at(-1);
@@ -382,7 +412,7 @@ function viewNext(){
     <ul class="prev-list" style="margin-top:6px">
       ${d.exercises.map((e,i) => { const sg = suggest(e.id); return `
       <li><span class="prev-n">${lb[i]}</span><span class="prev-name">${esc(e.name)}${ssTag(slots, lb, i)}</span>
-      <span class="prev-sub">${e.sets} series de ${e.lo} a ${e.hi} reps · ${sg.w!=null ? 'peso: '+esc(wTxt(EX[e.id], sg.w)) : 'peso a elegir'}${sg.kind==='up' ? ' · <b style="color:var(--good)">subís ' + incTxt(EX[e.id]) + '</b>' : sg.kind==='down' ? ' · <b style="color:var(--warn)">bajás ' + incTxt(EX[e.id]) + '</b>' : ''}${['stall','drop'].includes(trend(e.id).kind) ? ' · <b style="color:var(--bad)">' + trend(e.id).label.toLowerCase() + '</b>' : ''}</span>${howTo(EX[e.id])}</li>`; }).join('')}
+      ${lastLine(e.id)}<span class="prev-sub">${e.sets} series de ${e.lo} a ${e.hi} reps · ${sg.w!=null ? 'peso: '+esc(wTxt(EX[e.id], sg.w)) : 'peso a elegir'}${sg.kind==='up' ? ' · <b style="color:var(--good)">subís ' + incTxt(EX[e.id]) + '</b>' : sg.kind==='down' ? ' · <b style="color:var(--warn)">bajás ' + incTxt(EX[e.id]) + '</b>' : ''}${['stall','drop'].includes(trend(e.id).kind) ? ' · <b style="color:var(--bad)">' + trend(e.id).label.toLowerCase() + '</b>' : ''}</span>${howTo(EX[e.id])}</li>`; }).join('')}
     </ul>
   </section>
   <section class="card stack">
@@ -432,20 +462,18 @@ function viewEx(e, i, lb, slots){
   const restLine = ss && ss.role === 'A' ? `sin descanso: pasá a ${lb[ss.p]}`
     : ss && ss.role === 'B' ? `después descansá ${restTxt(slot.rest)} y volvé a ${lb[ss.p]}`
     : 'descanso ' + restTxt(slot.rest);
-  const sg = suggest(e.id); const h = historyOf(e.id); const last = h.at(-1); const tr = trend(e.id);
+  const sg = suggest(e.id); const tr = trend(e.id);
   const allDone = e.sets.length && e.sets.every(s => s.done);
   const options = [slot.id, ...((slot.alts||[]).map(a => a.id))];
   return `
   <article class="card ex ${allDone?'alldone':''}" data-i="${i}">
     <div class="ex-h"><span class="ex-num">${lb[i]}</span><h3>${esc(e.name)}${ssTag(slots, lb, i)}</h3>
       <span class="ex-tgt">${slot.sets} series de ${slot.lo} a ${slot.hi} reps · ${restLine}</span></div>
-    ${effortHtml(ex, e.sets.length)}
+    ${lastBox(e.id, e.slot)}
     ${sg.kind === 'up' || sg.kind === 'down' ? `<p class="sug ${sg.kind}">${sg.kind === 'up' ? '⬆' : '⬇'} ${esc(sg.text)}</p>`
       : sg.kind === 'new' ? `<p class="first">Primera vez: ${esc(sg.text)}</p>` : ''}
     ${tr.msg ? `<p class="sug alert">⚠ ${esc(tr.msg)}</p>` : ''}
-    ${last ? `<p class="last">Última vez (${fmtDate(last.date)}): ${last.sets.every(s => s.w === last.sets[0].w)
-      ? esc(wTxt(ex, last.sets[0].w ?? 0)) + ' · reps ' + last.sets.map(s => s.r).join(' · ')
-      : last.sets.map(s => fmtN(s.w)+'×'+s.r).join(' · ')}</p>` : ''}
+    ${effortHtml(ex, e.sets.length)}
     ${howTo(ex)}
     <div class="wrow">
       <label for="ew-${i}">Peso para todas las series</label>
@@ -480,6 +508,7 @@ function spark(pts, w=110, h=36){
   return `<svg viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline class="spark" points="${xy.map(p=>p.map(n=>n.toFixed(1)).join(',')).join(' ')}"/><circle class="spark-dot" cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="3"/></svg>`;
 }
 
+let histOpen = false;   // el historial arranca cerrado cada vez que abrís la app
 function viewProgress(){
   const ds = doneSessions();
   const cutoff = new Date(Date.now() - 28*864e5).toLocaleDateString('sv-SE');
@@ -514,10 +543,10 @@ function viewProgress(){
     <p class="small muted" style="margin:4px 0 6px">La línea es tu fuerza estimada en cada sesión (peso y reps combinados). "Trabado" = 3 sesiones seguidas sin superar tu mejor marca. "Bajando" = dos sesiones seguidas claramente por debajo de tu mejor marca.</p>
     ${rows || '<p class="muted small" style="padding:8px 0">Cuando termines tu primer entrenamiento vas a ver acá cómo evoluciona cada ejercicio.</p>'}
   </section>
-  <section class="card">
-    <span class="eyebrow">Historial</span>
+  <details class="card histbox" id="hist" ${histOpen ? 'open' : ''}>
+    <summary><span class="eyebrow">Historial</span><span class="hist-n">${ds.length} entrenamiento${ds.length === 1 ? '' : 's'}<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></span></summary>
     <div style="margin-top:4px">${hist || '<p class="muted small" style="padding:8px 0">Sin entrenamientos cargados todavía.</p>'}</div>
-  </section>
+  </details>
   ${viewWeight()}
   ${viewBackup()}`;
 }
@@ -604,12 +633,12 @@ function downloadFile(name, text, type){
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 }
 /* Abre el menú Compartir del celu. Chrome en Android no comparte archivos .json, así que si hace falta va como .txt (adentro es lo mismo). */
-async function shareFile(name, text){
+async function shareFile(name, text, title = 'Libreta de gimnasio'){
   const files = [new File([text], name, {type: 'application/json'}), new File([text], name.replace(/\.json$/, '.txt'), {type: 'text/plain'})];
   if (navigator.canShare && navigator.share) for (const f of files) {
     let ok = false; try { ok = navigator.canShare({files: [f]}); } catch {}
     if (!ok) continue;
-    try { await navigator.share({files: [f], title: 'Libreta de gimnasio'}); return 'shared'; }
+    try { await navigator.share({files: [f], title}); return 'shared'; }
     catch (e) { if (e && e.name === 'AbortError') return 'cancel'; break; }
   }
   downloadFile(name, text, 'application/json'); return 'downloaded';
@@ -617,16 +646,59 @@ async function shareFile(name, text){
 function markExported(){ store.meta.lastExport = Date.now(); persist(); }
 const exportName = ext => 'libreta-gym-' + today() + '.' + ext;
 
+const CLAUDE_DAYS = 91;   // unos 3 meses
+const claudeSince = () => new Date(Date.now() - CLAUDE_DAYS * 864e5).toLocaleDateString('sv-SE');
+/* Resumen liviano para Claude: solo los últimos 3 meses y solo lo que sirve para analizar.
+   No sirve para restaurar: para eso está la copia completa. */
+function claudeData(){
+  const desde = claudeSince();
+  return {
+    app: 'Libreta de gimnasio',
+    tipo: 'Para Claude: últimos 3 meses (no es una copia completa)',
+    exportado: isoLocal(Date.now()),
+    zona_horaria: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    desde, hasta: today(),
+    leyenda: 'Entrenamientos: fecha, dia = día del plan (A, B o C), inicio y fin = hora local, min = duración en minutos, energia = de 1 a 5, sueno = horas dormidas la noche anterior, nota. Ejercicios: nombre = el que se hizo de verdad; en_lugar_de = el ejercicio del plan, si se cambió por una alternativa; unidad = unidad del peso (kg c/u = por mancuerna, placas = placas de la polea, kg extra = lastre en dominadas, negativo = asistencia); series = lista de [peso, reps, reps que quedaban en reserva (0 = al fallo, null = no anotado), hora en que se marcó la serie (null en las cargadas antes de la app)]; sin_hacer = series del plan que no se hicieron; nota. peso_corporal = lista de [fecha, kg]. plan = el plan actual con series, rango de reps y descanso.',
+    plan: PLAN.map(d => ({dia: d.id, nombre: d.name, ejercicios: d.exercises.map(e => ({ejercicio: e.name, series: e.sets, reps: e.lo + '-' + e.hi, descanso_s: e.rest, ...(e.superset ? {superserie_con: EX[e.superset].name} : {})}))})),
+    entrenamientos: doneSessions().filter(x => x.date >= desde).map(x => {
+      const o = {fecha: x.date, dia: x.day, inicio: hhmm(x.startedAt) || null, fin: hhmm(x.finishedAt) || null, min: durMin(x), energia: x.energy ?? null, sueno: x.sleep ?? null};
+      if ((x.note || '').trim()) o.nota = x.note.trim();
+      o.ejercicios = (x.exercises || []).map(e => {
+        const done = (e.sets || []).filter(z => z.done), r = {nombre: e.name};
+        if (e.slot && e.slot !== e.id && EX[e.slot]) r.en_lugar_de = EX[e.slot].name;
+        r.unidad = e.unit;
+        r.series = done.map(z => [z.w ?? null, z.r ?? null, z.rir ?? null, z.t ? hhmm(z.t) : null]);
+        if ((e.sets || []).length > done.length) r.sin_hacer = e.sets.length - done.length;
+        if ((e.note || '').trim()) r.nota = e.note.trim();
+        return r;
+      });
+      return o;
+    }),
+    peso_corporal: weightList().filter(w => w.date >= desde).map(w => [w.date, w.kg])
+  };
+}
+const agoTxt = ms => { const n = daysBetween(new Date(ms).toLocaleDateString('sv-SE'), today()); return n === 0 ? 'hoy' : n === 1 ? 'ayer' : 'hace ' + n + ' días'; };
+
 function viewBackup(){
   const n = Object.keys(store.sessions).length + Object.keys(store.weights).length;
-  const le = store.meta.lastExport, ago = le ? daysBetween(new Date(le).toLocaleDateString('sv-SE'), today()) : null;
+  const desde = claudeSince();
+  const nClaude = doneSessions().filter(x => x.date >= desde).length;
+  const le = store.meta.lastExport, lc = store.meta.lastClaude;
   return `<section class="card stack" id="backup">
-    <span class="eyebrow">Tus datos</span>
-    <p class="small">Todo se guarda solamente en este ${isPhone() ? 'celu' : 'dispositivo'}. Exportá de vez en cuando: el archivo tiene todo (pesos, reps, la hora de cada serie, notas, energía, sueño y peso corporal). Es el que le pasás a Claude para que lo analice, y también sirve como copia para recuperar todo si cambiás de celu.</p>
-    <p class="small muted">${le ? 'Última exportación: ' + (ago === 0 ? 'hoy' : ago === 1 ? 'ayer' : 'hace ' + ago + ' días') + '.' : 'Todavía no exportaste nunca.'}</p>
-    <button class="btn primary big" data-act="share" ${n ? '' : 'disabled'}>Exportar y compartir</button>
+    <span class="eyebrow">Mandar a Claude</span>
+    <p class="small">Un archivo liviano con tus últimos 3 meses: cada serie con peso, reps, reservas y hora, más energía, sueño, notas y peso corporal. Mandáselo a Claude con un <b>"revisá mi libreta"</b>.</p>
+    <p class="small muted">${nClaude} entrenamiento${nClaude === 1 ? '' : 's'} desde el ${esc(fmtDate(desde))}.${lc ? ' Último envío: ' + agoTxt(lc) + '.' : ''}</p>
+    <button class="btn primary big" data-act="claude" ${nClaude || Object.values(store.weights).some(w => w.date >= desde) ? '' : 'disabled'}>Exportar para Claude</button>
+  </section>
+  <section class="card stack">
+    <span class="eyebrow">Copia completa</span>
+    <p class="small">Todo se guarda solamente en este ${isPhone() ? 'celu' : 'dispositivo'}. La copia completa tiene todo tu historial: guardala en Drive o mandátela por WhatsApp, y si cambiás de celu la importás y recuperás todo.</p>
+    <p class="small muted">${le ? 'Última copia: ' + agoTxt(le) + '.' : 'Todavía no hiciste ninguna copia.'}</p>
     <div class="row">
-      <button class="btn" data-act="dljson" ${n ? '' : 'disabled'}>Descargar .json</button>
+      <button class="btn" data-act="share" ${n ? '' : 'disabled'}>Compartir copia</button>
+      <button class="btn" data-act="dljson" ${n ? '' : 'disabled'}>Descargar copia</button>
+    </div>
+    <div class="row">
       <button class="btn" data-act="dlcsv" ${doneSessions().length ? '' : 'disabled'}>Planilla para Excel</button>
       ${Object.keys(store.weights).length ? '<button class="btn" data-act="dlw">Peso corporal (Excel)</button>' : ''}
     </div>
@@ -652,10 +724,10 @@ function viewExportNag(){
   const ds = doneSessions(); if (!ds.length) return '';
   const le = store.meta.lastExport;
   const since = le ? daysBetween(new Date(le).toLocaleDateString('sv-SE'), today()) : daysBetween(ds[0].date, today());
-  if (since < 10) return '';
+  if (since < 30) return '';
   return `<section class="card stack"><span class="eyebrow">Copia de tus datos</span>
-    <p class="small">${le ? `Hace ${since} días que no exportás.` : 'Nunca exportaste tus datos.'} Están guardados solamente en este ${isPhone() ? 'celu' : 'dispositivo'}: si se pierde o se borra, se pierden.</p>
-    <button class="btn" data-act="gobackup">Ir a exportar</button></section>`;
+    <p class="small">${le ? `Hace ${since} días que no hacés una copia completa.` : 'Todavía no hiciste ninguna copia completa.'} Tus datos están guardados solamente en este ${isPhone() ? 'celu' : 'dispositivo'}: si se pierde o se borra, se pierden.</p>
+    <button class="btn" data-act="gobackup">Ir a hacer la copia</button></section>`;
 }
 
 function weightStatus(list){
@@ -835,6 +907,15 @@ document.addEventListener('click', ev => {
     if (!kg || kg < 30 || kg > 200) { err.textContent = 'Escribí tu peso en kilos, por ejemplo 60,4.'; err.hidden = false; return; }
     write('weights', date, {date, kg, t: Date.now()}); toast('Peso guardado'); render();
   }
+  else if (act === 'claude') {
+    if (cur) saveCurNow();
+    const name = 'libreta-gym-para-claude-' + today() + '.json';
+    shareFile(name, JSON.stringify(claudeData()), 'Libreta de gimnasio para Claude').then(r => {
+      if (r === 'cancel') return;
+      store.meta.lastClaude = Date.now(); persist(); render();
+      toast(r === 'shared' ? 'Listo, mandáselo a Claude' : 'Archivo descargado: ' + name);
+    });
+  }
   else if (act === 'share') {
     if (cur) saveCurNow();
     shareFile(exportName('json'), JSON.stringify(exportData(), null, 1)).then(r => {
@@ -881,6 +962,8 @@ document.addEventListener('change', ev => {
   e.w = sg.w; e.sets.forEach(s => { if (!s.done) s.w = sg.w; });
   saveCurNow(); render();
 });
+
+document.addEventListener('toggle', ev => { if (ev.target.id === 'hist') histOpen = ev.target.open; }, true);
 
 /* ============ ARRANQUE ============ */
 function resumeIfAny(){

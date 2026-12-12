@@ -94,6 +94,23 @@ p{margin:0}
 .sug.up{background:var(--good-soft);color:var(--good);font-weight:600}
 .sug.low{background:var(--warn-soft);color:var(--warn);font-weight:600}
 .last{font-size:.85rem;color:var(--muted)}
+/* La última vez: recuadro destacado en cada ejercicio */
+.lastbox{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1.5px solid color-mix(in srgb,var(--accent) 55%,transparent);background:var(--accent-soft);border-radius:10px}
+.lastbox-h{display:flex;justify-content:space-between;gap:8px;font-size:.74rem;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--accent)}
+.lastbox-alt{font-weight:600;font-size:.92rem}
+.lastw{font-family:var(--f-display);font-weight:700;font-size:1.75rem;line-height:1;color:var(--ink)}
+.lastsets{display:flex;flex-wrap:wrap;gap:6px}
+.ls{display:flex;flex-direction:column;align-items:center;min-width:4.6rem;padding:5px 10px;background:var(--surface);border-radius:8px;line-height:1.15}
+.ls b{font-family:var(--f-display);font-size:1.2rem;font-weight:700}
+.ls small{font-size:.72rem;color:var(--muted)}
+.lastbox-n{font-size:.85rem;color:var(--muted)}
+.prev-last{grid-column:2;font-size:.9rem;font-weight:600;color:var(--accent)}
+/* Historial plegable */
+.histbox > summary{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;list-style:none;min-height:32px}
+.histbox > summary::-webkit-details-marker{display:none}
+.hist-n{display:flex;align-items:center;gap:6px;font-size:.88rem;color:var(--muted)}
+.chev{width:22px;height:22px;transition:transform .2s}
+.histbox[open] .chev{transform:rotate(180deg)}
 details.cue summary{font-size:.85rem;font-weight:600;color:var(--accent);cursor:pointer;list-style:none}
 details.cue summary::-webkit-details-marker{display:none}
 details.cue summary::before{content:"+ "}
